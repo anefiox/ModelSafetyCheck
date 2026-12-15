@@ -392,7 +392,9 @@ sealed class ExprParser(IReadOnlyList<TemplateToken> tokens, int start, bool all
         var kwargs = new List<(string, Expr)>();
         while (!AcceptOp(")"))
         {
-            if (Peek() is { Kind: TokenKind.Name } n && IsOp("=", 1))
+            if (AcceptOp("**"))
+                kwargs.Add(("", ParseExpression()));
+            else if (Peek() is { Kind: TokenKind.Name } n && IsOp("=", 1))
             {
                 _pos += 2;
                 kwargs.Add((n.Value, ParseExpression()));

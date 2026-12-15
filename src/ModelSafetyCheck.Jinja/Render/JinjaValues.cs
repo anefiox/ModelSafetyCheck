@@ -66,6 +66,7 @@ static class JinjaValues
         string => "str",
         List<object?> => "list",
         JinjaNamespace => "namespace",
+        Dictionary<object, object?> => "dict",
         Dictionary<string, object?> => "dict",
         _ => v.GetType().Name,
     };
@@ -88,6 +89,7 @@ static class JinjaValues
         double d => FormatDouble(d),
         string s => ReprString(s),
         List<object?> list => "[" + string.Join(", ", list.Select(Repr)) + "]",
+        Dictionary<object, object?> keyed => "{" + string.Join(", ", keyed.Select(kv => $"{Repr(kv.Key)}: {Repr(kv.Value)}")) + "}",
         Dictionary<string, object?> dict => "{" + string.Join(", ", dict.Select(kv => $"{ReprString(kv.Key)}: {Repr(kv.Value)}")) + "}",
         _ => v.ToString() ?? "",
     };
@@ -128,6 +130,7 @@ static class JinjaValues
             (null, null) => true,
             (string x, string y) => x == y,
             (List<object?> x, List<object?> y) => x.Count == y.Count && x.Zip(y).All(p => PyEquals(p.First, p.Second)),
+            (Dictionary<object, object?> x, Dictionary<object, object?> y) => x.Count == y.Count && x.All(kv => y.TryGetValue(kv.Key, out var o) && PyEquals(kv.Value, o)),
             (Dictionary<string, object?> x, Dictionary<string, object?> y) => x.Count == y.Count && x.All(kv => y.TryGetValue(kv.Key, out var o) && PyEquals(kv.Value, o)),
             _ => ReferenceEquals(a, b),
         };
@@ -153,6 +156,7 @@ static class JinjaValues
     {
         string s => item is string sub ? s.Contains(sub, StringComparison.Ordinal) : throw new TemplateRuntimeException("'in <string>' requires a string"),
         List<object?> list => list.Any(x => PyEquals(x, item)),
+        Dictionary<object, object?> keyed => item is not null && keyed.ContainsKey(item),
         Dictionary<string, object?> dict => item is string key && dict.ContainsKey(key),
         null or Undefined => false,
         _ => throw new TemplateRuntimeException($"Argument of type {TypeName(container)} is not iterable"),
@@ -189,6 +193,9 @@ static class JinjaValues
                 }
                 NewLine(depth);
                 b.Append(']');
+                break;
+            case Dictionary<object, object?> keyed:
+                WriteJson(b, keyed.ToDictionary(kv => kv.Key is bool boolean ? (boolean ? "true" : "false") : ToStr(kv.Key), kv => kv.Value), indent, depth, sortKeys);
                 break;
             case Dictionary<string, object?> dict:
                 if (dict.Count == 0) { b.Append("{}"); break; }

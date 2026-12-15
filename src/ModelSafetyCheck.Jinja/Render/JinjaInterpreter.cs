@@ -196,7 +196,14 @@ sealed class JinjaInterpreter
             case DictExpr d:
             {
                 var dict = new Dictionary<string, object?>();
-                foreach (var (k, v) in d.Items) dict[ToStr(Eval(k))] = Eval(v);
+                var pairs = d.Items.Select(p => (Key: Eval(p.Key), Value: Eval(p.Value))).ToList();
+                if (pairs.Any(p => p.Key is not string))
+                {
+                    var keyed = new Dictionary<object, object?>();
+                    foreach (var (key, value) in pairs) keyed[key ?? throw new TemplateRuntimeException("None dictionary keys are unsupported")] = value;
+                    return keyed;
+                }
+                foreach (var (key, value) in pairs) dict[(string)key!] = value;
                 return dict;
             }
             case CondExpr c: return IsTruthy(Eval(c.Test)) ? Eval(c.Then) : c.Else is null ? Undefined.Instance : Eval(c.Else);
@@ -206,7 +213,21 @@ sealed class JinjaInterpreter
             case CallExpr call:
             {
                 var args = call.Args.Select(Eval).ToList();
-                var kwargs = call.Kwargs.ToDictionary(k => k.Name, k => Eval(k.Value));
+                var kwargs = new Dictionary<string, object?>();
+                foreach (var (name, expression) in call.Kwargs)
+                {
+                    var value = Eval(expression);
+                    if (name.Length > 0)
+                    {
+                        if (!kwargs.TryAdd(name, value)) throw new TemplateRuntimeException("Duplicate keyword argument");
+                    }
+                    else if (value is Dictionary<string, object?> mapping)
+                    {
+                        foreach (var (key, item) in mapping)
+                            if (!kwargs.TryAdd(key, item)) throw new TemplateRuntimeException("Duplicate keyword argument");
+                    }
+                    else throw new TemplateRuntimeException("Keyword expansion needs a mapping with string keys");
+                }
                 var function = Eval(call.Function);
                 if (function is Undefined)
                     throw new TemplateRuntimeException($"'{Describe(call.Function)}' is undefined and cannot be called");
@@ -308,6 +329,11 @@ sealed class JinjaInterpreter
             if (dict.TryGetValue(name, out var v)) return v;
             return target is JinjaNamespace ? Undefined.Instance : JinjaFilters.HasMethod(target, name) ? new BoundMethod(target, name) : Undefined.Instance;
         }
+        if (target is Dictionary<object, object?> keyed)
+        {
+            if (keyed.TryGetValue(name, out var value)) return value;
+            return JinjaFilters.HasMethod(target, name) ? new BoundMethod(target, name) : Undefined.Instance;
+        }
         if (target is string or List<object?> && JinjaFilters.HasMethod(target, name)) return new BoundMethod(target!, name);
         return Undefined.Instance;
     }
@@ -316,6 +342,8 @@ sealed class JinjaInterpreter
     {
         switch (target)
         {
+            case Dictionary<object, object?> keyed:
+                return index is not null && keyed.TryGetValue(index, out var item) ? item : Undefined.Instance;
             case Dictionary<string, object?> dict:
                 var key = ToStr(index);
                 if (key.StartsWith("__", StringComparison.Ordinal)) return Undefined.Instance;
@@ -357,6 +385,7 @@ sealed class JinjaInterpreter
     {
         null or Undefined => [],
         List<object?> list => list,
+        Dictionary<object, object?> keyed => keyed.Keys.Cast<object?>(),
         Dictionary<string, object?> dict => dict.Keys.Cast<object?>(),
         string s => s.Select(c => (object?)c.ToString()),
         _ => throw new TemplateRuntimeException($"{TypeName(value)} is not iterable"),
@@ -377,8 +406,14 @@ sealed class JinjaInterpreter
     }
 
     /// <summary>Python dict(): copies a mapping or a list of pairs, then applies keyword arguments.</summary>
-    static Dictionary<string, object?> Dict(List<object?> args, Dictionary<string, object?> kwargs)
+    static object Dict(List<object?> args, Dictionary<string, object?> kwargs)
     {
+        if (args.Count > 0 && args[0] is Dictionary<object, object?> keyed)
+        {
+            var copy = new Dictionary<object, object?>(keyed);
+            foreach (var (key, value) in kwargs) copy[key] = value;
+            return copy;
+        }
         var result = new Dictionary<string, object?>();
         if (args.Count > 0)
         {
@@ -434,6 +469,8 @@ sealed class JinjaInterpreter
                 'B' => now.ToString("MMMM", CultureInfo.InvariantCulture),
                 'a' => now.ToString("ddd", CultureInfo.InvariantCulture),
                 'A' => now.ToString("dddd", CultureInfo.InvariantCulture),
+                'w' => ((int)now.DayOfWeek).ToString(CultureInfo.InvariantCulture),
+                'u' => (now.DayOfWeek == DayOfWeek.Sunday ? 7 : (int)now.DayOfWeek).ToString(CultureInfo.InvariantCulture),
                 'j' => now.DayOfYear.ToString("000", CultureInfo.InvariantCulture),
                 '%' => "%",
                 _ => "%" + c,

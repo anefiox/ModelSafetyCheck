@@ -14,6 +14,7 @@ static class JinjaFilters
     {
         string => StringMethods.Contains(name),
         JinjaNamespace => false,
+        Dictionary<object, object?> => DictMethods.Contains(name),
         Dictionary<string, object?> => DictMethods.Contains(name),
         List<object?> => ListMethods.Contains(name),
         _ => false,
@@ -54,6 +55,15 @@ static class JinjaFilters
                     case "format": return Format(s, a, k);
                     case "removeprefix": var pre = ToStr(Arg(a, k, 0, "prefix")); return s.StartsWith(pre, StringComparison.Ordinal) ? s[pre.Length..] : s;
                     case "removesuffix": var suf = ToStr(Arg(a, k, 0, "suffix")); return suf.Length > 0 && s.EndsWith(suf, StringComparison.Ordinal) ? s[..^suf.Length] : s;
+                }
+                break;
+            case Dictionary<object, object?> keyed:
+                switch (name)
+                {
+                    case "get": var key = Arg(a, k, 0, "key"); return key is not null && keyed.TryGetValue(key, out var value) ? value : Arg(a, k, 1, "default");
+                    case "items": return keyed.Select(kv => (object?)new List<object?> { kv.Key, kv.Value }).ToList();
+                    case "keys": return keyed.Keys.Cast<object?>().ToList();
+                    case "values": return keyed.Values.ToList();
                 }
                 break;
             case Dictionary<string, object?> d:
@@ -181,7 +191,9 @@ static class JinjaFilters
                 var indent = Arg(a, k, 0, "indent") is long ind ? (int?)ind : null;
                 return ToJson(v, indent, IsTruthy(Arg(a, k, 1, "sort_keys", false)));
             }
+            case "items" when v is Dictionary<object, object?> keyed: return CallMethod(keyed, "items", [], []);
             case "items": return v is Dictionary<string, object?> d ? CallMethod(d, "items", [], []) : v is null or Undefined ? new List<object?>() : throw new TemplateRuntimeException("items needs a mapping");
+            case "dictsort" when v is Dictionary<object, object?> keyed: return keyed.OrderBy(kv => kv.Key, Comparer<object>.Create(Compare)).Select(kv => (object?)new List<object?> { kv.Key, kv.Value }).ToList();
             case "dictsort": return v is Dictionary<string, object?> ds ? ds.OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase).Select(kv => (object?)new List<object?> { kv.Key, kv.Value }).ToList() : throw new TemplateRuntimeException("dictsort needs a mapping");
             case "int": return v switch { long l => (object)l, double dbl => (long)dbl, bool b => b ? 1L : 0L, string s when long.TryParse(s.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var p) => p, string s when double.TryParse(s.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var pd) => (long)pd, _ => Arg(a, k, 0, "default", 0L) };
             case "float": return v switch { long l => (double)l, double dbl => dbl, string s when double.TryParse(s.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var p) => p, _ => Arg(a, k, 0, "default", 0.0) };
@@ -264,9 +276,9 @@ static class JinjaFilters
         "boolean" => v is bool,
         "true" => v is true,
         "false" => v is false,
-        "mapping" => v is Dictionary<string, object?>,
+        "mapping" => v is Dictionary<string, object?> or Dictionary<object, object?>,
         "sequence" => v is List<object?> or string,
-        "iterable" => v is List<object?> or string or Dictionary<string, object?>,
+        "iterable" => v is List<object?> or string or Dictionary<string, object?> or Dictionary<object, object?>,
         "callable" => v is IJinjaCallable or BoundMethod,
         "even" => v is long e && e % 2 == 0,
         "odd" => v is long o && o % 2 != 0,

@@ -14,7 +14,22 @@ public class RenderTests
         return result.Output!;
     }
 
+    [Fact]
+    public void Weekday_formats_match_python()
+    {
+        var result = JinjaRenderer.Render("{{ strftime_now('%w %u %A') }}", new Dictionary<string, object?>(),
+            new RenderOptions { Now = new DateTimeOffset(2026, 1, 15, 12, 0, 0, TimeSpan.Zero) });
+        Assert.True(result.Success, result.Error);
+        Assert.Equal("4 4 Thursday", result.Output);
+        var sunday = JinjaRenderer.Render("{{ strftime_now('%w %u') }}", new Dictionary<string, object?>(),
+            new RenderOptions { Now = new DateTimeOffset(2026, 1, 18, 12, 0, 0, TimeSpan.Zero) });
+        Assert.Equal("0 7", sunday.Output);
+    }
+
     [Theory]
+    [InlineData("{{ dict({'type': 'object'}, **{'properties': {} }) | tojson }}", "{\"type\": \"object\", \"properties\": {}}")]
+    [InlineData("{% set d = {16384: 1024, 0: 0, 512: 128} %}{% for k,v in d|dictsort %}{% if 1 <= k %}{{ k }}={{ v }};{% endif %}{% endfor %}{{ d[16384] }}", "512=128;16384=1024;1024")]
+    [InlineData("{{ {1: 'number', '1': 'string'}[1] }}|{{ {1: 'number', '1': 'string'}['1'] }}", "number|string")]
     [InlineData("{{ 1 + 2 * 3 }}", "7")]
     [InlineData("{{ 'a' ~ 1 ~ none }}", "a1None")]
     [InlineData("{{ [1, 2, 3][-1] }}{{ 'hello'[1:3] }}{{ [1,2,3][::-1] }}", "3el[3, 2, 1]")]

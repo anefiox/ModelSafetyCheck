@@ -11,6 +11,18 @@ namespace ModelSafetyCheck.Tests;
 public class RenderFidelityTests
 {
     [Fact]
+    public void Weekly_refresh_regressions_match_frozen_jinja2_outputs()
+    {
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "refresh-fidelity.json")));
+        foreach (var item in doc.RootElement.EnumerateArray())
+        {
+            var actual = TemplateExplainer.Explain(item.GetProperty("template").GetString()!);
+            Assert.True(actual.Error is null, $"{item.GetProperty("repo")}: {actual.Error}");
+            Assert.Equal(item.GetProperty("expected").GetString(), actual.Prompt);
+        }
+    }
+
+    [Fact]
     public void Official_templates_render_exactly_like_jinja2()
     {
         var path = Environment.GetEnvironmentVariable("MODELCHECK_FIDELITY_FILE");
